@@ -1,0 +1,17 @@
+# Build & packaging outputs (ZIP uploaded to GitHub Releases)
+dist/
+build/
+*.spec
+*.zip
+
+# Python cache & runtime state
+__pycache__/
+*.py[cod]
+*.log
+desktop-app/settings.json
+desktop-app/blank.cur
+win-cursors/backup_cursors.json
+
+# OS files
+.DS_Store
+Thumbs.db

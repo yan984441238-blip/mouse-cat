@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>小猫鼠标 — 设置</title>
+<style>
+  :root {
+    --bg: #f6f6f3;
+    --card: #ffffff;
+    --line: #e4e4df;
+    --ink: #121210;
+    --muted: #6c6c68;
+    --accent: #e9b53a;
+    --accent-dark: #c9921d;
+    --off: #dadad5;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font: 500 13px/1.35 "Microsoft YaHei UI", "Segoe UI", system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  /* Sleek thin vertical scrollbar */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(18, 18, 16, 0.22);
+    border-radius: 3px;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(18, 18, 16, 0.38); }
+  #app {
+    width: 100%;
+    padding: 14px 16px 18px;
+    transform-origin: top left;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+  }
+  .brand img {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+  }
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .pill-btn {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 15px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background .12s, transform .08s;
+  }
+  .pill-btn:hover { background: #efefe9; }
+  .pill-btn:active { transform: scale(0.97); }
+  .pill-btn.active { background: var(--accent); border-color: var(--accent); }
+
+  .preview-card {
+    position: relative;
+    height: 118px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 14px;
+    margin-bottom: 12px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+  }
+  #previewCanvas {
+    width: 150px;
+    height: 106px;
+    cursor: pointer;
+  }
+  .hint {
+    position: absolute;
+    left: 14px;
+    top: 8px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .coats {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 6px;
+    max-width: 170px;
+    margin-right: 2px;
+  }
+  .coat-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 2.5px solid var(--line);
+    background: #f5f5f0;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    transition: border-color .15s, transform .1s, box-shadow .15s;
+  }
+  .coat-btn:hover { transform: scale(1.06); }
+  .coat-btn.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(233, 181, 58, 0.28);
+  }
+  .coat-dot {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 2px solid #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+  }
+  .coat-dot.black { background: #0a0a0a; }
+  .coat-dot.orange { background: linear-gradient(135deg, #f39c38 50%, #c55f14 50%); }
+  .coat-dot.bluewhite { background: linear-gradient(135deg, #5e646c 48%, #f7f6f2 48%); }
+  .coat-dot.tiger { background: repeating-linear-gradient(135deg, #f08a28 0px, #f08a28 5px, #221610 5px, #221610 8px); }
+  .coat-dot.dog { background: linear-gradient(135deg, #b8783e 55%, #7c4a20 55%); }
+  .coat-dot.pug { background: radial-gradient(circle at 50% 60%, #2d2520 0 5px, #d8be9a 5.5px); }
+  .coat-dot.dachshund { background: linear-gradient(135deg, #7c381a 50%, #3d1a0b 50%); }
+  .coat-dot.hamster { background: linear-gradient(135deg, #edbb72 52%, #fff3dc 52%); }
+  .coat-dot.rabbit { background: linear-gradient(135deg, #a6a7ab 55%, #e2e2e5 55%); }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 4px 12px;
+    margin-bottom: 10px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 0;
+    border-bottom: 1px solid #f0f0eb;
+  }
+  .row:last-child { border-bottom: 0; }
+  .row-text strong { display: block; font-size: 13px; font-weight: 600; }
+  .row-text span { display: block; font-size: 11px; color: var(--muted); }
+
+  /* Switch */
+  .sw {
+    position: relative;
+    width: 40px;
+    height: 22px;
+    flex: none;
+    cursor: pointer;
+  }
+  .sw input { opacity: 0; width: 0; height: 0; }
+  .sw i {
+    position: absolute;
+    inset: 0;
+    border-radius: 11px;
+    background: var(--off);
+    transition: background .18s;
+  }
+  .sw i::after {
+    content: "";
+    position: absolute;
+    left: 2.5px;
+    top: 2.5px;
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    background: #141412;
+    transition: transform .18s, background .18s;
+  }
+  .sw input:checked + i { background: var(--accent); }
+  .sw input:checked + i::after { transform: translateX(18px); background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.25); }
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 4px 2px 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+  .reset-btn {
+    border: 0;
+    background: none;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 6px;
+  }
+  .reset-btn:hover { background: #e8e8e2; color: var(--ink); }
+
+  .slider-row {
+    display: grid;
+    grid-template-columns: 92px 1fr 44px;
+    align-items: center;
+    gap: 8px;
+    padding: 6.5px 0;
+  }
+  .slider-row label { font-size: 12.5px; font-weight: 600; }
+  .slider-row .val { font-size: 11.5px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+  input[type="range"] {
+    -webkit-appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: #e5e5df;
+    outline: none;
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.28);
+  }
+  #laserHue {
+    background: linear-gradient(90deg, #ff3b30, #ff9500, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff2d55, #ff3b30);
+    height: 8px;
+    border-radius: 4px;
+  }
+
+  .pet-bars {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 12px;
+    padding: 8px 0 6px;
+  }
+  .pbar label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 3px;
+  }
+  .pbar .track {
+    height: 6px;
+    border-radius: 3px;
+    background: #ebebe5;
+    overflow: hidden;
+  }
+  .pbar .fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width .35s ease;
+  }
+  .care-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    padding: 4px 0 8px;
+  }
+  .care-btn {
+    height: 32px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: #faf9f5;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .12s, transform .08s;
+  }
+  .care-btn:hover { background: #efefe7; }
+  .care-btn:active { transform: scale(0.95); }
+
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .act-btn {
+    height: 32px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .12s, transform .08s;
+  }
+  .act-btn:hover { background: #efefe9; }
+  .act-btn:active { transform: scale(0.95); }
+  .act-btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #161410;
+  }
+  .act-btn.primary:hover { background: #f0bf48; }
+
+  .footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 2px;
+  }
+  .footer .left { font-size: 11px; color: var(--muted); }
+  .footer .btns { display: flex; gap: 6px; }
+  .exit-btn {
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 10px;
+    border: 0;
+    background: #141412;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .exit-btn:hover { background: #2c2c28; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="top">
+    <div class="brand">
+      <img src="../assets/cat-cursor-logo-mark.png" alt="">
+      <span>小猫鼠标</span>
+    </div>
+    <div class="top-actions">
+      <button class="pill-btn" id="muteBtn" title="静音/开启声音">🔊 声音</button>
+    </div>
+  </div>
+
+  <div class="preview-card">
+    <span class="hint">点小猫会喵叫</span>
+    <canvas id="previewCanvas" width="300" height="212"></canvas>
+    <div class="coats">
+      <button class="coat-btn active" data-coat="black" title="黑猫">
+        <span class="coat-dot black"></span>
+      </button>
+      <button class="coat-btn" data-coat="orange" title="橘猫">
+        <span class="coat-dot orange"></span>
+      </button>
+      <button class="coat-btn" data-coat="bluewhite" title="蓝白英短">
+        <span class="coat-dot bluewhite"></span>
+      </button>
+      <button class="coat-btn" data-coat="tiger" title="小老虎">
+        <span class="coat-dot tiger"></span>
+      </button>
+      <button class="coat-btn" data-coat="dog" title="棕色小狗">
+        <span class="coat-dot dog"></span>
+      </button>
+      <button class="coat-btn" data-coat="pug" title="巴哥犬">
+        <span class="coat-dot pug"></span>
+      </button>
+      <button class="coat-btn" data-coat="dachshund" title="腊肠犬">
+        <span class="coat-dot dachshund"></span>
+      </button>
+      <button class="coat-btn" data-coat="hamster" title="金丝熊仓鼠">
+        <span class="coat-dot hamster"></span>
+      </button>
+      <button class="coat-btn" data-coat="rabbit" title="小灰兔">
+        <span class="coat-dot rabbit"></span>
+      </button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div class="row-text">
+        <strong>隐藏系统鼠标</strong>
+        <span>隐藏系统默认箭头（退出自动恢复）</span>
+      </div>
+      <label class="sw"><input type="checkbox" id="hideOsCursor"><i></i></label>
+    </div>
+    <div class="row">
+      <div class="row-text">
+        <strong>柔和跟随</strong>
+        <span>小猫轻柔平滑地追随鼠标</span>
+      </div>
+      <label class="sw"><input type="checkbox" id="gentleFollow" checked><i></i></label>
+    </div>
+    <div class="row">
+      <div class="row-text">
+        <strong>拍爪互动</strong>
+        <span>左/右/中键拍爪 · 拖动抓推 · 滚轮翻滚 · 摇晃呼噜/转晕</span>
+      </div>
+      <label class="sw"><input type="checkbox" id="pawControl" checked><i></i></label>
+    </div>
+    <div class="row">
+      <div class="row-text">
+        <strong>自由活动模式</strong>
+        <span>左键拖猫换位置 · 右键小猫弹出快捷互动菜单</span>
+      </div>
+      <label class="sw"><input type="checkbox" id="freeMode"><i></i></label>
+    </div>
+    <div class="row">
+      <div class="row-text">
+        <strong>原地陪伴（不乱跑）</strong>
+        <span>开启后小猫只在原地伸懒腰、打滚、钓鱼和睡觉</span>
+      </div>
+      <label class="sw"><input type="checkbox" id="stayInPlace" checked><i></i></label>
+    </div>
+    <div class="row">
+      <div class="row-text">
+        <strong>毛线球玩具</strong>
+        <span>在桌面放置一个可被拍打滚动的金色毛线球</span>
+      </div>
+      <label class="sw"><input type="checkbox" id="showYarn" checked><i></i></label>
+    </div>
+    <div class="row">
+      <div class="row-text">
+        <strong>加载转圈</strong>
+        <span>小猫进入额头转圈等待动作</span>
+      </div>
+      <label class="sw"><input type="checkbox" id="loading"><i></i></label>
+    </div>
+    <div class="row">
+      <div class="row-text">
+        <strong>显示骨骼</strong>
+        <span>叠加显示 3D 骨架调试线</span>
+      </div>
+      <label class="sw"><input type="checkbox" id="showBones"><i></i></label>
+    </div>
+    <div class="row">
+      <div class="row-text">
+        <strong>激光指示点</strong>
+        <span>在鼠标位置显示发光激光点</span>
+      </div>
+      <label class="sw"><input type="checkbox" id="showLaser" checked><i></i></label>
+    </div>
+    <div class="row">
+      <div class="row-text">
+        <strong>暂停动作</strong>
+        <span>暂停小猫跟随与动作</span>
+      </div>
+      <label class="sw"><input type="checkbox" id="paused"><i></i></label>
+    </div>
+  </div>
+
+  <div class="sec-head">
+    <span>参数调节</span>
+    <button class="reset-btn" id="resetBtn">↻ 恢复默认</button>
+  </div>
+  <div class="card">
+    <div class="slider-row">
+      <label for="size">小猫大小</label>
+      <input type="range" id="size" min="0.5" max="2.0" step="0.05" value="1.1">
+      <span class="val" id="sizeVal">1.10x</span>
+    </div>
+    <div class="slider-row">
+      <label for="followSpeed">跟随速度</label>
+      <input type="range" id="followSpeed" min="10" max="100" step="1" value="60">
+      <span class="val" id="followSpeedVal">60%</span>
+    </div>
+    <div class="slider-row">
+      <label for="volume">音量</label>
+      <input type="range" id="volume" min="0" max="100" step="1" value="50">
+      <span class="val" id="volumeVal">50%</span>
+    </div>
+    <div class="slider-row">
+      <label for="uiScale">界面缩放</label>
+      <input type="range" id="uiScale" min="85" max="125" step="5" value="100">
+      <span class="val" id="uiScaleVal">100%</span>
+    </div>
+    <div class="slider-row">
+      <label for="laserHue">激光颜色</label>
+      <input type="range" id="laserHue" min="0" max="360" step="1" value="4">
+      <span class="val" id="laserHueVal">●</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div class="row-text">
+        <strong>开机自启动</strong>
+        <span>登录 Windows 时自动启动小猫鼠标</span>
+      </div>
+      <label class="sw"><input type="checkbox" id="startWithWindows"><i></i></label>
+    </div>
+  </div>
+
+  <div class="sec-head">
+    <span>养宠互动</span>
+    <span>实时状态</span>
+  </div>
+  <div class="card">
+    <div class="pet-bars">
+      <div class="pbar">
+        <label><span>🍚 饱食</span><span id="stHungerVal">82%</span></label>
+        <div class="track"><div class="fill" id="stHunger" style="width:82%;background:#f09c42"></div></div>
+      </div>
+      <div class="pbar">
+        <label><span>🛁 清洁</span><span id="stCleanVal">86%</span></label>
+        <div class="track"><div class="fill" id="stClean" style="width:86%;background:#5bb4e5"></div></div>
+      </div>
+      <div class="pbar">
+        <label><span>💗 心情</span><span id="stMoodVal">88%</span></label>
+        <div class="track"><div class="fill" id="stMood" style="width:88%;background:#f06a8a"></div></div>
+      </div>
+      <div class="pbar">
+        <label><span>⚡ 体力</span><span id="stEnergyVal">90%</span></label>
+        <div class="track"><div class="fill" id="stEnergy" style="width:90%;background:#6cc26d"></div></div>
+      </div>
+    </div>
+    <div class="care-grid">
+      <button class="care-btn" data-care="feed">🍚 喂猫粮</button>
+      <button class="care-btn" data-care="bath">🛁 洗澡</button>
+      <button class="care-btn" data-care="fishing">🎣 小猫钓鱼</button>
+      <button class="care-btn" data-care="fish">🐟 小鱼干</button>
+      <button class="care-btn" data-care="yarn">🧶 玩毛线球</button>
+      <button class="care-btn" data-care="pet">🐾 抚摸</button>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button class="act-btn primary" data-act="meow">喵一声</button>
+    <button class="act-btn" data-act="purr">呼噜</button>
+    <button class="act-btn" data-act="spin">转圈</button>
+    <button class="act-btn" data-act="roll">打滚</button>
+    <button class="act-btn" data-act="sleep">睡觉</button>
+  </div>
+
+  <div class="footer">
+    <span class="left">原版骨骼动画驱动</span>
+    <div class="btns">
+      <button class="pill-btn" id="hideBtn">隐藏到托盘</button>
+      <button class="exit-btn" id="exitBtn">退出</button>
+    </div>
+  </div>
+</div>
+
+<script src="core/pose.js"></script>
+<script src="core/rig.js"></script>
+<script src="core/clips.js"></script>
+<script src="core/animals_dog.js"></script>
+<script src="core/animals_hamster.js"></script>
+<script src="core/animals_rabbit.js"></script>
+<script>
+(() => {
+  "use strict";
+  const send = (type, data) => console.log("__CAT_CMD__:" + JSON.stringify({ type, data }));
+
+  const DEFAULTS = {
+    coat: "black",
+    hideOsCursor: false,
+    gentleFollow: true,
+    pawControl: true,
+    showLaser: true,
+    freeMode: false,
+    stayInPlace: true,
+    showYarn: true,
+    showBones: false,
+    loading: false,
+    paused: false,
+    size: 1.1,
+    followSpeed: 60,
+    volume: 50,
+    muted: false,
+    uiScale: 100,
+    laserHue: 4,
+    startWithWindows: false,
+  };
+
+  let state = Object.assign({}, DEFAULTS);
+
+  function syncUI() {
+    document.querySelectorAll(".coat-btn").forEach(b => {
+      b.classList.toggle("active", b.dataset.coat === state.coat);
+    });
+    for (const id of ["hideOsCursor", "gentleFollow", "pawControl", "freeMode", "stayInPlace", "showYarn", "showLaser", "showBones", "loading", "paused", "startWithWindows"]) {
+      document.getElementById(id).checked = !!state[id];
+    }
+    document.getElementById("size").value = state.size;
+    document.getElementById("sizeVal").textContent = Number(state.size).toFixed(2) + "x";
+    document.getElementById("followSpeed").value = state.followSpeed;
+    document.getElementById("followSpeedVal").textContent = Math.round(state.followSpeed) + "%";
+    document.getElementById("volume").value = state.volume;
+    document.getElementById("volumeVal").textContent = Math.round(state.volume) + "%";
+    document.getElementById("uiScale").value = state.uiScale;
+    document.getElementById("uiScaleVal").textContent = Math.round(state.uiScale) + "%";
+    document.getElementById("laserHue").value = state.laserHue;
+    const dot = document.getElementById("laserHueVal");
+    dot.style.color = `hsl(${state.laserHue}, 100%, 50%)`;
+    dot.style.fontSize = "16px";
+
+    const muteBtn = document.getElementById("muteBtn");
+    muteBtn.textContent = state.muted ? "🔇 已静音" : "🔊 声音";
+    muteBtn.classList.toggle("active", !!state.muted);
+
+    CatRig.coat = state.coat;
+    if (typeof CatClips !== "undefined") CatClips.animal = CatRig.animal;
+  }
+
+  function push() {
+    syncUI();
+    send("settings", state);
+  }
+
+  window.catSettings = {
+    load(s) {
+      state = Object.assign({}, DEFAULTS, s || {});
+      syncUI();
+    },
+    updateStats(st) {
+      if (!st) return;
+      for (const [k, barId, valId] of [
+        ["hunger", "stHunger", "stHungerVal"],
+        ["clean", "stClean", "stCleanVal"],
+        ["mood", "stMood", "stMoodVal"],
+        ["energy", "stEnergy", "stEnergyVal"],
+      ]) {
+        const v = Math.max(0, Math.min(100, Number(st[k]) || 0));
+        document.getElementById(barId).style.width = v + "%";
+        document.getElementById(valId).textContent = Math.round(v) + "%";
+      }
+    },
+  };
+
+  document.querySelectorAll(".coat-btn").forEach(b => {
+    b.addEventListener("click", () => {
+      state.coat = b.dataset.coat;
+      push();
+    });
+  });
+
+  for (const id of ["hideOsCursor", "gentleFollow", "pawControl", "freeMode", "stayInPlace", "showYarn", "showLaser", "showBones", "loading", "paused", "startWithWindows"]) {
+    document.getElementById(id).addEventListener("change", (e) => {
+      state[id] = e.target.checked;
+      push();
+    });
+  }
+
+  let lastVolMeow = 0;
+  for (const id of ["size", "followSpeed", "volume", "uiScale", "laserHue"]) {
+    document.getElementById(id).addEventListener("input", (e) => {
+      state[id] = parseFloat(e.target.value);
+      push();
+      if (id === "volume" && !state.muted && performance.now() - lastVolMeow > 650) {
+        lastVolMeow = performance.now();
+        previewClip = "meow";
+        previewTime = 0;
+        send("action", "meow");
+      }
+    });
+  }
+
+  document.getElementById("muteBtn").addEventListener("click", () => {
+    state.muted = !state.muted;
+    push();
+  });
+
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    state = Object.assign({}, DEFAULTS, {
+      coat: state.coat,
+      hideOsCursor: state.hideOsCursor,
+      startWithWindows: state.startWithWindows,
+    });
+    push();
+  });
+
+  document.querySelectorAll(".care-btn").forEach(b => {
+    b.addEventListener("click", () => {
+      const act = b.dataset.care;
+      send("action", act);
+      previewClip = act === "pet" ? "purr360" : act === "bath" ? "spinFall" : "pawLeft";
+      previewTime = 0;
+    });
+  });
+
+  document.querySelectorAll(".act-btn").forEach(b => {
+    b.addEventListener("click", () => {
+      const act = b.dataset.act;
+      send("action", act);
+      previewClip = act === "purr" ? "purr360" : act === "spin" ? "spinFall" : act;
+      previewTime = 0;
+    });
+  });
+
+  document.getElementById("hideBtn").addEventListener("click", () => send("hide", null));
+  document.getElementById("exitBtn").addEventListener("click", () => send("exit", null));
+
+  // Live animated preview canvas (click cat to meow!)
+  const pCanvas = document.getElementById("previewCanvas");
+  const pCtx = pCanvas.getContext("2d", { alpha: true });
+  let previewClip = "sit";
+  let previewTime = 0;
+  let lastT = performance.now();
+
+  pCanvas.addEventListener("click", () => {
+    previewClip = "meow";
+    previewTime = 0;
+    send("action", "meow");
+  });
+
+  function renderPreview(now) {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    previewTime += dt;
+    const clip = CatClips.clips[previewClip] || CatClips.clips.sit;
+    let t = previewTime / clip.duration;
+    if (clip.loop) {
+      t = t % 1;
+    } else if (t >= 1) {
+      previewClip = "sit";
+      previewTime = 0;
+      t = 0;
+    }
+    const pose = clip.pose(t);
+    if (previewClip === "sit") {
+      pose.root = Object.assign({}, pose.root, { yaw: -22 * Math.PI / 180 });
+    }
+    pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+    CatRig.draw(pCtx, pose, {
+      x: pCanvas.width * 0.5,
+      y: pCanvas.height * 0.78,
+      scale: 2.0,
+      coat: state.coat,
+      shadow: true,
+      outline: true,
+      fx: true,
+      debug: !!state.showBones,
+    });
+    requestAnimationFrame(renderPreview);
+  }
+
+  syncUI();
+  requestAnimationFrame(renderPreview);
+})();
+</script>
+</body>
+</html>

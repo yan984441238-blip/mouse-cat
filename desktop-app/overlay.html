@@ -1,0 +1,1311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Cat Cursor Overlay</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent !important;
+    user-select: none;
+    pointer-events: none;
+  }
+  canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    background: transparent;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="core/pose.js"></script>
+<script src="core/rig.js"></script>
+<script src="core/clips.js"></script>
+<script src="core/animals_dog.js"></script>
+<script src="core/animals_hamster.js"></script>
+<script src="core/animals_rabbit.js"></script>
+<script src="core/controller.js"></script>
+<script>
+(() => {
+  "use strict";
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d", { alpha: true, desynchronized: false });
+  const buf = document.createElement("canvas");
+  const bCtx = buf.getContext("2d", { alpha: true });
+
+  const cfg = {
+    coat: "black",
+    size: 1.1,
+    followSpeed: 60,
+    gentleFollow: true,
+    pawControl: true,
+    paused: false,
+    volume: 50,
+    muted: false,
+    laserHue: 4,
+    showLaser: true,
+    freeMode: false,
+    stayInPlace: true,
+    showYarn: true,
+    showBones: false,
+    loading: false,
+  };
+
+  // Extracted real cat MP3 sound effects
+  const AUDIO_FILES = {
+    meow1: "../audio/meow1.mp3",
+    meow2: "../audio/meow2.mp3",
+    meow3: "../audio/meow3.mp3",
+    meow4: "../audio/meow4.mp3",
+    mew1:  "../audio/mew1.mp3",
+    mew2:  "../audio/mew2.mp3",
+    pat:   "../audio/pat.mp3",
+    pats:  "../audio/pats.mp3",
+    rub:   "../audio/rub.mp3",
+    drop:  "../audio/drop.mp3",
+    fall:  "../audio/fall.mp3",
+    roll:  "../audio/roll.mp3",
+    purr:  "../audio/purr.mp3",
+    sleep: "../audio/sleep.mp3",
+    munch: "../audio/munch.mp3",
+    nibble:"../audio/nibble.mp3",
+    // Original author dog / pug / dachshund / hamster / rabbit audio!
+    bark1: "../audio/bark1.mp3",
+    bark2: "../audio/bark2.mp3",
+    bark3: "../audio/bark3.mp3",
+    bark4: "../audio/bark4.mp3",
+    boof1: "../audio/boof1.mp3",
+    boof2: "../audio/boof2.mp3",
+    arf1:  "../audio/arf1.mp3",
+    arf2:  "../audio/arf2.mp3",
+    arf3:  "../audio/arf3.mp3",
+    ruff1: "../audio/ruff1.mp3",
+    ruff2: "../audio/ruff2.mp3",
+    ruff3: "../audio/ruff3.mp3",
+    pant:  "../audio/pant.mp3",
+    dogsleep: "../audio/dogsleep.mp3",
+    squeak1: "../audio/squeak1.mp3",
+    squeak2: "../audio/squeak2.mp3",
+    squeak3: "../audio/squeak3.mp3",
+    squeak4: "../audio/squeak4.mp3",
+    peep1:   "../audio/peep1.mp3",
+    peep2:   "../audio/peep2.mp3",
+    hamsleep: "../audio/hamsleep.mp3",
+    thump1:  "../audio/thump1.mp3",
+    thump2:  "../audio/thump2.mp3",
+    thump3:  "../audio/thump3.mp3",
+    thumplow1: "../audio/thumplow1.mp3",
+    thumplow2: "../audio/thumplow2.mp3",
+    rabbitsleep: "../audio/rabbitsleep.mp3",
+  };
+  const audioCache = {};
+  for (const [k, src] of Object.entries(AUDIO_FILES)) {
+    const a = new Audio(src);
+    a.preload = "auto";
+    audioCache[k] = a;
+  }
+
+  let meowIdx = 0;
+  let sleepStopTimer = null;
+  const MEOW_POOL = ["meow1", "meow2", "meow3", "meow4", "mew1", "mew2"];
+  const lastPlayed = {};
+  let activeSfx = null;
+
+  const COOLDOWN_MS = {
+    meow1: 650, meow2: 650, meow3: 650, meow4: 650, mew1: 650, mew2: 650,
+    pat: 280, pats: 280, drop: 400, roll: 900, fall: 1200,
+    purr: 1200, sleep: 1500, rub: 600, munch: 1400, nibble: 1200,
+  };
+
+  function playSound(name, loop = false) {
+    if (cfg.muted || cfg.volume <= 0) return;
+    const base = audioCache[name];
+    if (!base) return;
+    const now = performance.now();
+    const minGap = COOLDOWN_MS[name] || 300;
+    if (!loop && now - (lastPlayed[name] || 0) < minGap) return;
+    lastPlayed[name] = now;
+    try {
+      const vol = Math.max(0, Math.min(1, cfg.volume / 100));
+      if (loop) {
+        if (!base.paused) return;
+        base.loop = true;
+        base.volume = vol * 0.55;
+        base.currentTime = 0;
+        base.play().catch(() => {});
+      } else {
+        if (activeSfx && activeSfx !== base) {
+          try { activeSfx.pause(); activeSfx.currentTime = 0; } catch (_) {}
+        }
+        base.loop = false;
+        base.removeAttribute("loop");
+        base.volume = vol;
+        base.currentTime = 0;
+        base.play().catch(() => {});
+        activeSfx = base;
+      }
+    } catch (_) {}
+  }
+
+  function stopLoop(name) {
+    if (name === "sleep" && sleepStopTimer) {
+      clearTimeout(sleepStopTimer);
+      sleepStopTimer = null;
+    }
+    const a = audioCache[name];
+    if (a) {
+      try { a.pause(); a.loop = false; a.removeAttribute("loop"); a.currentTime = 0; } catch (_) {}
+    }
+  }
+
+  const VOICE_POOLS = {
+    cat:       ["meow1", "meow2", "meow3", "meow4", "mew1", "mew2"],
+    dog:       ["bark1", "bark2", "bark3", "bark4", "boof1", "boof2"],
+    pug:       ["arf1", "arf2", "arf3", "boof1", "boof2"],
+    dachshund: ["ruff1", "ruff2", "ruff3", "arf1", "arf2"],
+    hamster:   ["squeak1", "squeak2", "squeak3", "squeak4", "peep1", "peep2"],
+    rabbit:    ["thump1", "thump2", "thump3", "thumplow1", "thumplow2"],
+  };
+  const HAPPY_LOOP = {
+    cat: "purr", dog: "pant", pug: "pant", dachshund: "pant",
+    hamster: "nibble", rabbit: "munch",
+  };
+  const SLEEP_LOOP = {
+    cat: "sleep", dog: "dogsleep", pug: "dogsleep", dachshund: "dogsleep",
+    hamster: "hamsleep", rabbit: "rabbitsleep",
+  };
+
+  function currentAnimal() {
+    return CatRig.animal || "cat";
+  }
+
+  function playMeow() {
+    const now = performance.now();
+    if (now - (lastPlayed.__meow || 0) < 650) return;
+    lastPlayed.__meow = now;
+    const pool = VOICE_POOLS[currentAnimal()] || MEOW_POOL;
+    playSound(pool[meowIdx++ % pool.length]);
+  }
+
+  let W = window.innerWidth, H = window.innerHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    buf.width = canvas.width;
+    buf.height = canvas.height;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (ctrl) ctrl.setBounds(W, H);
+  }
+  window.addEventListener("resize", resize);
+
+  const baseScale = () => cfg.size * 0.92;
+  const ctrl = CatController.create({ x: W * 0.5, y: H * 0.5, scale: baseScale() });
+  ctrl.setBounds(W, H);
+
+  let targetX = W * 0.5, targetY = H * 0.5;
+  let smoothX = targetX, smoothY = targetY;
+  let isDragging = false;
+  let laserTrail = [];
+  let prevState = "";
+
+  // ===== Virtual Pet Life System (自由活动模式) =====
+  const pet = {
+    hunger: 82,   // 饱食度 0..100
+    clean: 86,    // 清洁度 0..100
+    mood: 88,     // 心情值 0..100
+    energy: 90,   // 体力值 0..100
+  };
+  let lastStatsPush = 0;
+  function pushStats() {
+    console.log("__CAT_CMD__:" + JSON.stringify({
+      type: "petStats",
+      data: {
+        hunger: Math.round(pet.hunger),
+        clean: Math.round(pet.clean),
+        mood: Math.round(pet.mood),
+        energy: Math.round(pet.energy),
+      },
+    }));
+  }
+
+  // Activity state machine & anchor spot (so the cat stays put calmly in stayInPlace mode!)
+  let act = null;
+  let lastActKind = null;
+  let bubble = null; // { text, until }
+  let anchor = { x: W * 0.5, y: H * 0.65 };
+  let catOffset = { x: 0, y: 0 };
+  let lastCtrlView = null;
+  let draggingCat = false;
+  let dragVelX = 0;
+  let dragSwing = 0;
+  let tempYarnUntil = 0;
+  let lastPosPush = 0;
+  let fishCount = 0;
+  let pond = null; // { x, y, phase, biteAt, caughtAt, fishArc: 0..1, until }
+
+  function pushCatPos() {
+    if (!lastView) return;
+    console.log("__CAT_CMD__:" + JSON.stringify({
+      type: "catPos",
+      data: { x: lastView.x, y: lastView.y, scale: lastView.scale || baseScale() },
+    }));
+  }
+  function showBubble(text, dur = 2600) {
+    if (!cfg.freeMode) return;
+    bubble = { text, until: performance.now() + dur };
+  }
+
+  // Props & cute floating particles
+  const yarn = { x: W * 0.72, y: H * 0.68, vx: 0, vy: 0, r: 20, angle: 0 };
+  let bowl = null;     // { x, y, level: 1..0, until }
+  let fish = null;     // { x, y, vx, vy, until }
+  let particles = [];  // { kind: "bubble"|"heart"|"crumb"|"spark"|"drop", x, y, vx, vy, r, life, maxLife, col }
+
+  function spawnParticles(kind, x, y, count = 6) {
+    if (kind === "heart") return; // keep only original CatRig yellow sticker hearts
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      if (kind === "bubble") {
+        particles.push({
+          kind, x: x + (Math.random() - 0.5) * 64, y: y + (Math.random() - 0.5) * 32,
+          vx: (Math.random() - 0.5) * 28, vy: -38 - Math.random() * 52,
+          r: 5 + Math.random() * 9, life: 0, maxLife: 1.4 + Math.random() * 1.1,
+        });
+      } else if (kind === "crumb") {
+        particles.push({
+          kind, x: x + (Math.random() - 0.5) * 26, y: y - 4,
+          vx: Math.cos(a) * (35 + Math.random() * 45), vy: -45 - Math.random() * 35,
+          r: 2.5 + Math.random() * 2, life: 0, maxLife: 0.65,
+          col: Math.random() < 0.5 ? "#c47d34" : "#8f5522",
+        });
+      } else if (kind === "heart") {
+        particles.push({
+          kind, x: x + (Math.random() - 0.5) * 44, y: y - 34,
+          vx: (Math.random() - 0.5) * 18, vy: -32 - Math.random() * 24,
+          r: 8 + Math.random() * 4, life: 0, maxLife: 1.2 + Math.random() * 0.5,
+        });
+      } else if (kind === "spark") {
+        particles.push({
+          kind, x: x + (Math.random() - 0.5) * 56, y: y + (Math.random() - 0.5) * 42,
+          vx: (Math.random() - 0.5) * 20, vy: -20 - Math.random() * 20,
+          r: 4 + Math.random() * 4, life: 0, maxLife: 0.8 + Math.random() * 0.4,
+        });
+      }
+    }
+  }
+
+  function safeSpot() {
+    const mx = 160, my = 140;
+    return {
+      x: mx + Math.random() * Math.max(100, W - mx * 2),
+      y: my + Math.random() * Math.max(100, H - my * 2 - 70),
+    };
+  }
+
+  function startActivity(kind, customDur = 0) {
+    const now = performance.now();
+    const curX = lastView ? lastView.x : anchor.x;
+    const curY = lastView ? lastView.y : anchor.y;
+    // Stay neatly near anchor when stayInPlace is ON
+    const propSpot = () => {
+      if (cfg.stayInPlace) {
+        return {
+          x: Math.max(120, Math.min(W - 120, anchor.x + 56)),
+          y: Math.max(140, Math.min(H - 110, anchor.y + 8)),
+        };
+      }
+      return {
+        x: 200 + Math.random() * Math.max(120, W - 400),
+        y: Math.max(220, H * 0.42 + Math.random() * (H * 0.42)),
+      };
+    };
+    const sendTo = (x, y) => {
+      goalX = x; goalY = y;
+      smoothX = x; smoothY = y;
+      ctrl.pointerMove(x, y, now);
+      lastSentX = x; lastSentY = y;
+    };
+
+    // Clear previous scene prop if switching away
+    if (kind !== "feed") bowl = null;
+    if (kind !== "fish") fish = null;
+    if (kind !== "fishing") pond = null;
+
+    if (kind === "feed") {
+      // Place ceramic bowl RIGHT in front of the cat's mouth!
+      const sc = baseScale();
+      const bx = Math.min(W - 80, curX + 46 * sc);
+      const by = Math.min(H - 60, curY + 8 * sc);
+      bowl = { x: bx, y: by, level: 1, until: now + (customDur || 9000) };
+      act = { kind: "feed", x: curX, y: curY, until: bowl.until, arrived: true };
+      ctrl.trigger("sit");
+      showBubble("🍚 开饭啦~", 2200);
+    } else if (kind === "bath") {
+      act = { kind: "bath", x: curX, y: curY, until: now + (customDur || 7500), arrived: true };
+      ctrl.trigger("sit");
+      showBubble("🛁 洗香香~", 2200);
+    } else if (kind === "fishing") {
+      // Spawn cozy mini pond beside the cat (far enough that cat sits dry on the bank!)
+      const px = Math.min(W - 130, curX + 118 * baseScale());
+      const py = Math.min(H - 95, curY + 18 * baseScale());
+      pond = {
+        x: px, y: py, phase: "wait",
+        biteAt: now + 3200 + Math.random() * 2400,
+        caughtAt: 0,
+        fishJump: null,
+        until: now + (customDur || 26000),
+      };
+      act = { kind: "fishing", x: curX, y: curY, until: pond.until, arrived: true };
+      ctrl.trigger("sit");
+      showBubble("🎣 小猫钓鱼中…", 2600);
+    } else if (kind === "fish") {
+      const s = propSpot();
+      fish = { x: s.x, y: s.y, vx: 0, vy: 0, until: now + (customDur || 9500) };
+      act = { kind: "fish", x: s.x, y: s.y, until: fish.until, arrived: false };
+      if (!cfg.stayInPlace) sendTo(s.x, s.y);
+      else ctrl.press("right", s.x, s.y, now);
+      showBubble("🐟 小鱼干!", 2000);
+    } else if (kind === "yarn") {
+      // Always spawn a visible golden yarn ball even if the persistent showYarn toggle is OFF!
+      tempYarnUntil = now + (customDur || 9500);
+      yarn.x = Math.min(W - 90, curX + 58 * baseScale());
+      yarn.y = Math.min(H - 80, curY + 10);
+      yarn.vx = 0; yarn.vy = 0;
+      act = { kind: "yarn", x: yarn.x, y: yarn.y, until: tempYarnUntil, arrived: cfg.stayInPlace };
+      if (cfg.stayInPlace) {
+        ctrl.press("left", yarn.x, yarn.y, now);
+        swatYarn(curX, curY, 175);
+      } else {
+        sendTo(yarn.x, yarn.y);
+      }
+      showBubble("🧶 拍毛线球!", 1800);
+    } else if (kind === "sleep") {
+      act = { kind: "sleep", x: curX, y: curY, until: now + (customDur || 16000 + Math.random() * 10000), arrived: true };
+      ctrl.trigger("sleep");
+    } else if (kind === "pet") {
+      act = { kind: "pet", x: curX, y: curY, until: now + 3200, arrived: true };
+      ctrl.trigger("purr360");
+      pet.mood = Math.min(100, pet.mood + 16);
+      spawnParticles("heart", curX, curY, 5);
+      showBubble("💗 呼噜噜~", 2000);
+    } else if (kind === "sit") {
+      act = { kind: "sit", x: curX, y: curY, until: now + (customDur || 5000 + Math.random() * 6000), arrived: true };
+      ctrl.trigger("sit");
+    } else if (kind === "wander") {
+      if (cfg.stayInPlace) {
+        // Gentle in-place activity instead of running around the whole screen!
+        return startActivity("trick");
+      }
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 140 + Math.random() * 340;
+      const nx = Math.max(120, Math.min(W - 120, curX + Math.cos(ang) * dist));
+      const ny = Math.max(140, Math.min(H - 110, curY + Math.sin(ang) * dist));
+      act = { kind: "wander", x: nx, y: ny, until: now + 12000, arrived: false };
+      sendTo(nx, ny);
+    } else if (kind === "trick") {
+      const pick = ["stretch", "roll", "purr360", "meow"][Math.floor(Math.random() * 4)];
+      act = { kind: "trick", x: curX, y: curY, until: now + 3800, arrived: true };
+      if (pick === "meow") ctrl.meow();
+      else ctrl.trigger(pick);
+      pet.mood = Math.min(100, pet.mood + 5);
+    }
+    if (act && act.kind) lastActKind = act.kind;
+    pushStats();
+  }
+
+  function pickNextFreeActivity() {
+    if (lastActKind === "sleep") {
+      pet.energy = 100;
+      return startActivity(cfg.stayInPlace ? "trick" : "wander");
+    }
+    const r = Math.random();
+    if (pet.hunger < 32 && lastActKind !== "hungry" && r < 0.35) {
+      lastActKind = "hungry";
+      ctrl.meow();
+      showBubble("🍚 饿了喵…", 2800);
+      return startActivity("sit", 6000);
+    }
+    if (cfg.stayInPlace) {
+      // Calm in-place companion behaviors (never auto-spawn fishing pond!)
+      if (r < 0.45) return startActivity("sit", 5500 + Math.random() * 5500);
+      if (r < 0.80) return startActivity("trick");
+      return startActivity("sleep", 14000 + Math.random() * 8000);
+    }
+    if (pet.energy < 35 && r < 0.45) return startActivity("sleep", 16000 + Math.random() * 10000);
+    if (r < 0.48) return startActivity("wander");
+    if (r < 0.72) return startActivity("sit", 4500 + Math.random() * 5500);
+    if (r < 0.86) return startActivity("trick");
+    if (cfg.showYarn && r < 0.94) return startActivity("yarn", 8500 + Math.random() * 3500);
+    return startActivity("sleep", 14000 + Math.random() * 8000);
+  }
+
+  function swatYarn(fromX, fromY, power = 320) {
+    let dx = yarn.x - fromX, dy = yarn.y - fromY;
+    const d = Math.hypot(dx, dy);
+    if (d < 1) { const a = Math.random() * Math.PI * 2; dx = Math.cos(a); dy = Math.sin(a); }
+    else { dx /= d; dy /= d; }
+    const sp = (Math.random() - 0.5) * 0.8;
+    const cs = Math.cos(sp), sn = Math.sin(sp);
+    yarn.vx = (dx * cs - dy * sn) * power;
+    yarn.vy = (dx * sn + dy * cs) * power;
+  }
+
+  function yarnVisible() {
+    return cfg.showYarn || performance.now() < tempYarnUntil;
+  }
+
+  function updateYarn(dt) {
+    if (!yarnVisible()) return;
+    yarn.x += yarn.vx * dt;
+    yarn.y += yarn.vy * dt;
+    const damp = Math.exp(-2.6 * dt);
+    yarn.vx *= damp;
+    yarn.vy *= damp;
+    yarn.angle += (yarn.vx * 0.045 + Math.hypot(yarn.vx, yarn.vy) * 0.008) * dt * 6;
+    const pad = yarn.r + 36;
+    if (yarn.x < pad) { yarn.x = pad; yarn.vx = Math.abs(yarn.vx) * 0.72; }
+    if (yarn.x > W - pad) { yarn.x = W - pad; yarn.vx = -Math.abs(yarn.vx) * 0.72; }
+    if (yarn.y < pad) { yarn.y = pad; yarn.vy = Math.abs(yarn.vy) * 0.72; }
+    if (yarn.y > H - pad - 48) { yarn.y = H - pad - 48; yarn.vy = -Math.abs(yarn.vy) * 0.72; }
+  }
+
+  function updateFish(dt) {
+    if (!fish) return;
+    fish.x += fish.vx * dt;
+    fish.y += fish.vy * dt;
+    const damp = Math.exp(-1.5 * dt);
+    fish.vx *= damp;
+    fish.vy *= damp;
+    const pad = 70;
+    if (fish.x < pad || fish.x > W - pad) fish.vx *= -0.8;
+    if (fish.y < pad || fish.y > H - pad - 50) fish.vy *= -0.8;
+    fish.x = Math.max(pad, Math.min(W - pad, fish.x));
+    fish.y = Math.max(pad, Math.min(H - pad - 50, fish.y));
+  }
+
+  function updateParticles(dt) {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) { particles.splice(i, 1); continue; }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.kind === "crumb") p.vy += 200 * dt;
+      if (p.kind === "bubble") p.vx += Math.sin(p.life * 6) * 14 * dt;
+    }
+  }
+
+  // ===== Drawing cute props & FX =====
+  function drawYarn(c) {
+    if (!yarnVisible()) return;
+    const { x, y, r, angle } = yarn;
+    c.save();
+    c.fillStyle = "rgba(0,0,0,0.16)";
+    c.beginPath(); c.ellipse(x, y + r * 0.82, r * 0.9, r * 0.32, 0, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = "#d99f26"; c.lineWidth = 3; c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(x + r * 0.65, y + r * 0.55);
+    c.bezierCurveTo(x + r * 1.45, y + r * 0.95, x + r * 1.9, y + r * 0.25 + Math.sin(angle * 0.5) * 5, x + r * 2.45, y + r * 0.78);
+    c.stroke();
+    c.translate(x, y); c.rotate(angle);
+    c.fillStyle = "#f6f6f3"; c.beginPath(); c.arc(0, 0, r + 2.6, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#e9b53a"; c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = "#b87f12"; c.lineWidth = 2.1;
+    for (const [rx, ry, rot] of [[r * 0.95, r * 0.36, 0.35], [r * 0.92, r * 0.42, -0.55], [r * 0.88, r * 0.28, 1.25]]) {
+      c.beginPath(); c.ellipse(0, 0, rx, ry, rot, 0, Math.PI * 2); c.stroke();
+    }
+    c.fillStyle = "rgba(255,255,255,0.34)";
+    c.beginPath(); c.ellipse(-r * 0.28, -r * 0.32, r * 0.32, r * 0.18, -0.5, 0, Math.PI * 2); c.fill();
+    c.restore();
+  }
+
+  function drawBowl(c) {
+    if (!bowl) return;
+    const { x, y, level } = bowl;
+    c.save();
+    c.fillStyle = "rgba(0,0,0,0.16)";
+    c.beginPath(); c.ellipse(x, y + 18, 30, 10, 0, 0, Math.PI * 2); c.fill();
+    // White ceramic bowl
+    c.fillStyle = "#ffffff";
+    c.strokeStyle = "#2b2a27";
+    c.lineWidth = 2.4;
+    c.beginPath(); c.roundRect(x - 28, y - 4, 56, 22, [4, 4, 16, 16]); c.fill(); c.stroke();
+    // Warm amber accent stripe
+    c.fillStyle = "#e9b53a";
+    c.fillRect(x - 24, y + 6, 48, 5);
+    // Kibble pile inside
+    if (level > 0.08) {
+      const kCount = Math.ceil(level * 12);
+      for (let i = 0; i < kCount; i++) {
+        const kx = x - 18 + (i % 6) * 7.2 + (Math.floor(i / 6) * 2);
+        const ky = y - 6 - Math.floor(i / 6) * 4.5;
+        c.fillStyle = i % 2 === 0 ? "#8d5626" : "#b47133";
+        c.beginPath(); c.ellipse(kx, ky, 4.4, 3.2, 0, 0, Math.PI * 2); c.fill();
+      }
+    }
+    // Rim ellipse
+    c.strokeStyle = "#2b2a27";
+    c.lineWidth = 2;
+    c.beginPath(); c.ellipse(x, y - 4, 28, 7.5, 0, 0, Math.PI * 2); c.stroke();
+    c.restore();
+  }
+
+  function drawFish(c) {
+    if (!fish) return;
+    const { x, y, vx } = fish;
+    c.save();
+    c.translate(x, y);
+    if (vx < -5) c.scale(-1, 1);
+    c.fillStyle = "#f6f6f3";
+    c.beginPath(); c.ellipse(0, 0, 22, 11, 0, 0, Math.PI * 2); c.fill();
+    // Blue dried fish body
+    c.fillStyle = "#5ba4cf";
+    c.beginPath(); c.ellipse(0, 0, 19, 8.5, 0, 0, Math.PI * 2); c.fill();
+    // Tail fin
+    c.beginPath(); c.moveTo(-16, 0); c.lineTo(-29, -9); c.lineTo(-29, 9); c.closePath(); c.fill();
+    // Belly sheen & eye
+    c.fillStyle = "rgba(255,255,255,0.6)";
+    c.beginPath(); c.ellipse(2, 3, 12, 3.2, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#16202a";
+    c.beginPath(); c.arc(10, -2, 2.2, 0, Math.PI * 2); c.fill();
+    c.restore();
+  }
+
+  function drawPondAndRod(c, catX, catY, ts) {
+    if (!pond) return;
+    const { x, y, phase, fishJump } = pond;
+    const t = ts / 1000;
+    const sc = baseScale();
+    c.save();
+
+    // Soft white sticker border under pond
+    c.fillStyle = "#f6f6f3";
+    c.beginPath(); c.ellipse(x, y, 74, 34, 0, 0, Math.PI * 2); c.fill();
+    // Water body gradient
+    const wg = c.createRadialGradient(x - 14, y - 6, 4, x, y, 72);
+    wg.addColorStop(0, "#7dd3f7");
+    wg.addColorStop(0.65, "#42a5db");
+    wg.addColorStop(1, "#2a7cb0");
+    c.fillStyle = wg;
+    c.beginPath(); c.ellipse(x, y, 68, 29, 0, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = "#1d5d86";
+    c.lineWidth = 2;
+    c.stroke();
+
+    // Cute lily pad & pink lotus flower on right side of pond
+    c.fillStyle = "#6bbf69";
+    c.beginPath(); c.ellipse(x + 36, y - 6, 15, 7.5, -0.15, 0.25, Math.PI * 2 - 0.15); c.lineTo(x + 36, y - 6); c.closePath(); c.fill();
+    c.fillStyle = "#f79db5";
+    for (let i = -1; i <= 1; i++) {
+      c.beginPath(); c.ellipse(x + 38 + i * 3.8, y - 12, 4, 6.2, i * 0.35, 0, Math.PI * 2); c.fill();
+    }
+    c.fillStyle = "#ffe07a";
+    c.beginPath(); c.arc(x + 38, y - 11, 2.5, 0, Math.PI * 2); c.fill();
+
+    // Animated water ripples around bobber
+    const bx = x - 8, by = y + 2 + (phase === "bite" ? Math.sin(t * 26) * 5.5 + 4 : Math.sin(t * 3.2) * 2.2);
+    const ripR = phase === "bite" ? 12 + ((t * 42) % 34) : 8 + ((t * 14) % 24);
+    c.strokeStyle = `rgba(255,255,255,${phase === "bite" ? 0.85 : 0.45})`;
+    c.lineWidth = phase === "bite" ? 2.4 : 1.5;
+    c.beginPath(); c.ellipse(bx, y + 2, ripR, ripR * 0.42, 0, 0, Math.PI * 2); c.stroke();
+
+    // Bamboo fishing rod from cat's side bending toward pond
+    const rodX0 = catX + 12 * sc, rodY0 = catY - 22 * sc;
+    const tipX = bx - 6, tipY = by - 58 + (phase === "bite" ? 18 : Math.sin(t * 1.8) * 3);
+    c.strokeStyle = "#8c6239";
+    c.lineWidth = 4;
+    c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(rodX0, rodY0);
+    c.quadraticCurveTo((rodX0 + tipX) * 0.5, Math.min(rodY0, tipY) - 24, tipX, tipY);
+    c.stroke();
+
+    // Fishing line
+    c.strokeStyle = "rgba(255,255,255,0.88)";
+    c.lineWidth = 1.4;
+    c.beginPath(); c.moveTo(tipX, tipY); c.lineTo(bx, by); c.stroke();
+
+    // Red-and-white bobber float
+    c.fillStyle = "#ff4f5e";
+    c.beginPath(); c.arc(bx, by, 5.5, Math.PI, 0); c.fill();
+    c.fillStyle = "#ffffff";
+    c.beginPath(); c.arc(bx, by, 5.5, 0, Math.PI); c.fill();
+    c.strokeStyle = "#222"; c.lineWidth = 1.4;
+    c.beginPath(); c.arc(bx, by, 5.5, 0, Math.PI * 2); c.stroke();
+
+    // Exclamation mark when fish bites!
+    if (phase === "bite") {
+      c.fillStyle = "#ff3b30";
+      c.font = '900 28px "Segoe UI", sans-serif';
+      c.textAlign = "center"; c.textBaseline = "middle";
+      c.fillText("!", bx, by - 22);
+    }
+
+    // Jumping caught fish arc!
+    if (fishJump) {
+      const u = Math.min(1, (ts - fishJump.start) / 900);
+      const fx = fishJump.x0 + (catX - fishJump.x0) * u;
+      const fy = fishJump.y0 + ((catY - 28 * sc) - fishJump.y0) * u - Math.sin(u * Math.PI) * 95;
+      c.save();
+      c.translate(fx, fy);
+      c.rotate((u - 0.5) * 2.2);
+      c.fillStyle = "#f6f6f3";
+      c.beginPath(); c.ellipse(0, 0, 17, 9, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#ff9d4d";
+      c.beginPath(); c.ellipse(0, 0, 14, 7, 0, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.moveTo(-12, 0); c.lineTo(-22, -7); c.lineTo(-22, 7); c.closePath(); c.fill();
+      c.fillStyle = "#222"; c.beginPath(); c.arc(7, -1.5, 1.8, 0, Math.PI * 2); c.fill();
+      c.restore();
+    }
+
+    c.restore();
+  }
+
+  function drawBathBack(c, catX, catY) {
+    if (!act || act.kind !== "bath") return;
+    const sc = baseScale();
+    c.save();
+    // Cute pastel blue miniature bathtub behind the cat
+    c.fillStyle = "rgba(0,0,0,0.14)";
+    c.beginPath(); c.ellipse(catX, catY + 14 * sc, 54 * sc, 13 * sc, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#b5e6fa";
+    c.strokeStyle = "#2b4555";
+    c.lineWidth = 2.2;
+    c.beginPath(); c.roundRect(catX - 50 * sc, catY - 26 * sc, 100 * sc, 38 * sc, [8, 8, 22 * sc, 22 * sc]); c.fill(); c.stroke();
+    c.restore();
+  }
+
+  function drawBathFront(c, catX, catY, ts) {
+    if (!act || act.kind !== "bath") return;
+    const sc = baseScale();
+    const t = ts / 1000;
+    c.save();
+    // Front tub rim
+    c.fillStyle = "#e6f7ff";
+    c.strokeStyle = "#2b4555";
+    c.lineWidth = 2;
+    c.beginPath(); c.roundRect(catX - 54 * sc, catY - 12 * sc, 108 * sc, 26 * sc, [6, 6, 20 * sc, 20 * sc]); c.fill(); c.stroke();
+    // Fluffy white soap-foam puffs along rim
+    c.fillStyle = "#ffffff";
+    c.strokeStyle = "rgba(180,225,245,0.9)";
+    c.lineWidth = 1.4;
+    for (let i = -3; i <= 3; i++) {
+      const fx = catX + i * 14 * sc;
+      const fy = catY - 11 * sc + Math.sin(t * 4 + i * 1.1) * 2.2;
+      const fr = (9 + (Math.abs(i) % 2) * 3) * sc;
+      c.beginPath(); c.arc(fx, fy, fr, 0, Math.PI * 2); c.fill(); c.stroke();
+    }
+    // Cute tiny yellow rubber ducky bobbing on right side
+    const dx = catX + 36 * sc, dy = catY - 18 * sc + Math.sin(t * 5) * 2.5;
+    c.fillStyle = "#ffd644";
+    c.beginPath(); c.ellipse(dx, dy, 8 * sc, 5.5 * sc, 0, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.arc(dx + 4 * sc, dy - 6 * sc, 4.8 * sc, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#ff8533";
+    c.beginPath(); c.ellipse(dx + 9 * sc, dy - 5.5 * sc, 2.5 * sc, 1.4 * sc, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#222";
+    c.beginPath(); c.arc(dx + 5.5 * sc, dy - 7 * sc, 1 * sc, 0, Math.PI * 2); c.fill();
+    // Animated yellow sponge scrubbing gently back & forth on the cat's head/back!
+    const sx = catX + Math.sin(t * 7.5) * 18 * sc;
+    const sy = catY - 46 * sc + Math.cos(t * 15) * 3 * sc;
+    c.translate(sx, sy);
+    c.rotate(Math.sin(t * 7.5) * 0.25);
+    c.fillStyle = "#ffe578";
+    c.strokeStyle = "#b8911e";
+    c.lineWidth = 1.8;
+    c.beginPath(); c.roundRect(-12 * sc, -7 * sc, 24 * sc, 14 * sc, 5 * sc); c.fill(); c.stroke();
+    c.fillStyle = "#d9b036";
+    for (const [hx, hy] of [[-5, -2], [3, 2], [6, -3], [-2, 3]]) {
+      c.beginPath(); c.arc(hx * sc, hy * sc, 1.5 * sc, 0, Math.PI * 2); c.fill();
+    }
+    c.restore();
+  }
+
+  function drawWhiteGlove(c, x, y) {
+    // Plush tilted cartoon white grabbing glove inspired by user's reference:
+    // angled from upper-right, soft grey shading, bold dark outline, pinching the cat's scruff
+    // Positioned above the head so 100% of the cat's face, eyes, and body stay fully visible!
+    const sc = baseScale();
+    c.save();
+    c.translate(x + 2 * sc, y - 34 * sc);
+    c.rotate(Math.max(-0.24, Math.min(0.24, -dragSwing * 0.32)));
+    const gs = Math.max(0.75, Math.min(1.15, sc * 0.78));
+    c.scale(gs, gs);
+    c.lineJoin = "round";
+    c.lineCap = "round";
+
+    // Fast solid shadow (shadowBlur is super slow on software-composited 1080p canvas!)
+    c.fillStyle = "rgba(0,0,0,0.16)";
+    c.beginPath();
+    c.ellipse(3, 5, 22, 16, -0.35, 0, Math.PI * 2);
+    c.fill();
+
+    // Main glove silhouette (reaching thumb & curled gripping fingers pointing lower-left)
+    c.beginPath();
+    c.moveTo(14, -22);
+    c.bezierCurveTo(22, -16, 26, -6, 22, 2);       // wrist right
+    c.bezierCurveTo(18, 6, 12, 8, 10, 14);         // lower cuff
+    c.bezierCurveTo(9, 20, 4, 24, 0, 21);          // thumb tip
+    c.bezierCurveTo(-4, 18, -2, 10, -7, 9);        // web to finger
+    c.bezierCurveTo(-15, 9, -24, 15, -28, 10);     // reaching index finger lower
+    c.bezierCurveTo(-32, 5, -24, -1, -18, -3);     // reaching index finger top
+    c.bezierCurveTo(-20, -9, -15, -13, -11, -13);  // curled middle knuckle
+    c.bezierCurveTo(-12, -19, -5, -23, 2, -22);    // back of hand
+    c.bezierCurveTo(6, -24, 11, -25, 14, -22);     // cuff top
+    c.closePath();
+
+    c.fillStyle = "#ffffff";
+    c.fill();
+
+    // Subtle soft cool-grey cartoon underside shading inside the glove
+    c.save();
+    c.clip();
+    c.fillStyle = "#d4d8de";
+    c.beginPath();
+    c.ellipse(6, 18, 18, 11, -0.25, 0, Math.PI * 2);
+    c.fill();
+    c.beginPath();
+    c.ellipse(19, -2, 8, 13, 0.55, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+
+    // Bold crisp dark outline
+    c.strokeStyle = "#1b1414";
+    c.lineWidth = 2.6;
+    c.stroke();
+    c.restore();
+  }
+
+  function drawParticles(c) {
+    for (const p of particles) {
+      const a = 1 - p.life / p.maxLife;
+      c.save();
+      c.globalAlpha = Math.max(0, a);
+      if (p.kind === "bubble") {
+        c.fillStyle = "rgba(180,232,255,0.48)";
+        c.strokeStyle = "rgba(255,255,255,0.92)";
+        c.lineWidth = 1.6;
+        c.beginPath(); c.arc(p.x, p.y, p.r, 0, Math.PI * 2); c.fill(); c.stroke();
+        c.fillStyle = "rgba(255,255,255,0.85)";
+        c.beginPath(); c.arc(p.x - p.r * 0.32, p.y - p.r * 0.32, p.r * 0.22, 0, Math.PI * 2); c.fill();
+      } else if (p.kind === "heart") {
+        c.fillStyle = "#ff5c7a";
+        c.font = `700 ${Math.round(p.r * 2)}px "Segoe UI Emoji", sans-serif`;
+        c.textAlign = "center"; c.textBaseline = "middle";
+        c.fillText("♥", p.x, p.y);
+      } else if (p.kind === "crumb") {
+        c.fillStyle = p.col;
+        c.beginPath(); c.arc(p.x, p.y, p.r, 0, Math.PI * 2); c.fill();
+      } else if (p.kind === "spark") {
+        c.fillStyle = "#ffe07d";
+        c.beginPath(); c.arc(p.x, p.y, p.r * 0.7, 0, Math.PI * 2); c.fill();
+      }
+      c.restore();
+    }
+  }
+
+  function drawBubble(c, catX, catY) {
+    if (!bubble || !cfg.freeMode) return;
+    const now = performance.now();
+    if (now > bubble.until) { bubble = null; return; }
+    const left = bubble.until - now;
+    const alpha = Math.min(1, left / 400);
+    c.save();
+    c.globalAlpha = alpha;
+    c.font = '700 12.5px "Microsoft YaHei UI", "Segoe UI", sans-serif';
+    const tw = c.measureText(bubble.text).width;
+    const pw = tw + 20, ph = 26;
+    const sc = baseScale();
+    // Place well above the cat's ears so it never covers the face!
+    const lift = Math.max(96, 128 * sc);
+    const bx = Math.max(12, Math.min(W - pw - 12, catX - pw / 2));
+    const by = Math.max(12, catY - lift);
+    c.fillStyle = "rgba(255,255,255,0.96)";
+    c.strokeStyle = "#dedbd2";
+    c.lineWidth = 1.5;
+    c.beginPath(); c.roundRect(bx, by, pw, ph, 13); c.fill(); c.stroke();
+    // Tiny pointer triangle below bubble
+    const tx = Math.max(bx + 14, Math.min(bx + pw - 14, catX));
+    c.beginPath();
+    c.moveTo(tx - 5, by + ph - 0.5);
+    c.lineTo(tx, by + ph + 5.5);
+    c.lineTo(tx + 5, by + ph - 0.5);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.fillStyle = "#181816";
+    c.textAlign = "center"; c.textBaseline = "middle";
+    c.fillText(bubble.text, bx + pw / 2, by + ph / 2 + 0.5);
+    c.restore();
+  }
+
+  // Shake detection (gentle shake -> purr, hard shake -> spin & fall)
+  const shake = { lastX: targetX, lastDir: 0, flips: [], lastTrigger: 0 };
+  function checkShake(x) {
+    if (cfg.paused || isDragging || cfg.freeMode) return;
+    const dx = x - shake.lastX;
+    if (Math.abs(dx) < 18) return;
+    const dir = dx > 0 ? 1 : -1;
+    const now = performance.now();
+    if (shake.lastDir && dir !== shake.lastDir) shake.flips.push({ t: now, amp: Math.abs(dx) });
+    shake.lastDir = dir; shake.lastX = x;
+    shake.flips = shake.flips.filter(f => now - f.t < 750);
+    if (now - shake.lastTrigger < 1500) return;
+    const n = shake.flips.length;
+    const avg = n ? shake.flips.reduce((s, f) => s + f.amp, 0) / n : 0;
+    if (n >= 5 && avg >= 65) {
+      shake.lastTrigger = now; shake.flips.length = 0;
+      ctrl.trigger("spinFall");
+      showBubble("😵 转晕啦!", 1800);
+    } else if (n >= 3 && avg >= 28) {
+      shake.lastTrigger = now; shake.flips.length = 0;
+      ctrl.trigger("purr360");
+      pet.mood = Math.min(100, pet.mood + 8);
+      spawnParticles("heart", lastView ? lastView.x : x, lastView ? lastView.y : targetY, 4);
+      showBubble("💗 呼噜噜~", 1800);
+    }
+  }
+
+  ctrl.on("hit", () => { if (cfg.pawControl) playSound(Math.random() < 0.5 ? "pat" : "pats"); });
+  ctrl.on("meow", () => { playMeow(); });
+  ctrl.on("state", (s) => {
+    const st = typeof s === "string" ? s : (s && (s.state || s.to || s.name)) || "";
+    if (st === prevState) return;
+    const a = currentAnimal();
+    if (prevState === "purr360" || prevState === "purr") {
+      for (const k of ["purr", "pant", "nibble", "munch"]) stopLoop(k);
+    }
+    if (prevState === "sleep") {
+      for (const k of ["sleep", "dogsleep", "hamsleep", "rabbitsleep"]) stopLoop(k);
+    }
+    if (st === "spinFall") playSound("fall");
+    if (st === "roll") playSound("roll");
+    if (st === "purr360") playSound(HAPPY_LOOP[a] || "purr", true);
+    if (st === "sleep") {
+      const sk = SLEEP_LOOP[a] || "sleep";
+      playSound(sk, true);
+      if (sleepStopTimer) clearTimeout(sleepStopTimer);
+      sleepStopTimer = setTimeout(() => stopLoop(sk), 9000);
+    }
+    prevState = st;
+  });
+
+  window.catOverlay = {
+    applySettings(next) {
+      const prevFree = cfg.freeMode;
+      Object.assign(cfg, next);
+      if (CatRig.COATS[cfg.coat]) {
+        CatRig.coat = cfg.coat;
+      } else {
+        cfg.coat = "black";
+        CatRig.coat = "black";
+      }
+      if (typeof CatClips !== "undefined") CatClips.animal = CatRig.animal;
+      ctrl.setScale(baseScale());
+      if (ctrl.setLoading) ctrl.setLoading(!!cfg.loading);
+      if (cfg.freeMode && !prevFree) {
+        if (lastView) anchor = { x: lastView.x, y: lastView.y };
+        pickNextFreeActivity();
+      } else if (!cfg.freeMode && prevFree) {
+        act = null; bowl = null; fish = null; pond = null;
+        catOffset.x = 0; catOffset.y = 0;
+        showBubble("来找主人啦~", 1500);
+      }
+      if (cfg.muted || cfg.volume <= 0) {
+        stopLoop("purr"); stopLoop("sleep");
+      } else {
+        const v = Math.max(0, Math.min(1, cfg.volume / 100));
+        if (audioCache.purr) audioCache.purr.volume = v * 0.55;
+        if (audioCache.sleep) audioCache.sleep.volume = v * 0.55;
+      }
+    },
+    setPointer(x, y) {
+      targetX = x;
+      targetY = y;
+      checkShake(x);
+    },
+    scroll(deltaY) {
+      if (cfg.paused || !cfg.pawControl || cfg.freeMode) return;
+      const now = performance.now();
+      if (ctrl.scroll) {
+        ctrl.scroll(deltaY, now);
+      } else if (now - (lastPlayed.__scroll || 0) > 600) {
+        lastPlayed.__scroll = now;
+        ctrl.trigger("roll");
+      }
+    },
+    pointerDown(btnOrX, xOrY, maybeY) {
+      let btn = "left", x = btnOrX, y = xOrY;
+      if (typeof btnOrX === "string") { btn = btnOrX; x = xOrY; y = maybeY; }
+      targetX = x; targetY = y;
+      if (cfg.paused || !cfg.pawControl) return;
+      if (!cfg.freeMode && !(act && (act.kind === "feed" || act.kind === "bath" || act.kind === "fish"))) {
+        ctrl.pointerMove(x, y, performance.now());
+        ctrl.press(btn, x, y, performance.now());
+      }
+      if (cfg.showYarn && Math.hypot(x - yarn.x, y - yarn.y) < 70) {
+        swatYarn(x, y, 360);
+      }
+    },
+    dragStart(x, y) {
+      targetX = x; targetY = y;
+      if (cfg.paused || !cfg.pawControl || cfg.freeMode) return;
+      smoothX = x; smoothY = y; isDragging = true;
+      ctrl.pointerMove(x, y, performance.now());
+      ctrl.grab({ height: 26, dy: 0 });
+    },
+    dragEnd(x, y) {
+      targetX = x; targetY = y; isDragging = false;
+      ctrl.drop();
+      if (!cfg.paused && cfg.pawControl && !cfg.freeMode) playSound("drop");
+    },
+    moveCat(x, y) {
+      if (!draggingCat) {
+        dragVelX = 0;
+        dragSwing = 0;
+      } else {
+        dragVelX = Math.max(-28, Math.min(28, x - anchor.x));
+      }
+      draggingCat = true;
+      act = null; bowl = null; fish = null; pond = null;
+      anchor = { x, y };
+      goalX = x; goalY = y; smoothX = x; smoothY = y;
+      lastSentX = x; lastSentY = y;
+    },
+    dropCat(x, y) {
+      draggingCat = false;
+      dragVelX = 0; dragSwing = 0;
+      const dropY = Math.min(H - 24, y + 42 * baseScale());
+      anchor = { x, y: dropY };
+      // Lock visual offset directly to the exact drop spot — IMPOSSIBLE to snap back to center!
+      if (lastCtrlView) {
+        catOffset.x = anchor.x - lastCtrlView.x;
+        catOffset.y = anchor.y - lastCtrlView.y;
+      }
+      goalX = lastCtrlView ? lastCtrlView.x : x;
+      goalY = lastCtrlView ? lastCtrlView.y : dropY;
+      smoothX = goalX; smoothY = goalY;
+      lastSentX = goalX; lastSentY = goalY;
+      showBubble("新位置真舒服~", 1600);
+      if (cfg.freeMode) startActivity("sit", 5000);
+    },
+    trigger(action) {
+      if (["feed", "bath", "fish", "fishing", "yarn", "sleep", "pet", "wander"].includes(action)) {
+        startActivity(action);
+      } else if (action === "meow") {
+        ctrl.meow(); showBubble("喵呜~", 1500);
+      } else if (action === "purr") {
+        ctrl.trigger("purr360"); showBubble("💗 呼噜噜~", 2000);
+      } else if (action === "spin") {
+        ctrl.trigger("spinFall");
+      } else if (action === "roll") {
+        ctrl.trigger("roll");
+      }
+    },
+  };
+
+  function drawLaser(c, x, y) {
+    if (!cfg.showLaser || cfg.freeMode) return;
+    const hue = cfg.laserHue;
+    const color = `hsl(${hue}, 100%, 56%)`;
+    laserTrail.push({ x, y });
+    if (laserTrail.length > 8) laserTrail.shift();
+    if (laserTrail.length > 1) {
+      c.save(); c.lineCap = "round";
+      for (let i = 1; i < laserTrail.length; i++) {
+        const a = laserTrail[i - 1], b = laserTrail[i], f = i / laserTrail.length;
+        c.strokeStyle = `hsla(${hue}, 100%, 58%, ${f * 0.28})`;
+        c.lineWidth = 1.5 + f * 2.5;
+        c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+      }
+      c.restore();
+    }
+    c.save();
+    const grad = c.createRadialGradient(x, y, 0.5, x, y, 13);
+    grad.addColorStop(0, "rgba(255,255,255,0.95)");
+    grad.addColorStop(0.28, color);
+    grad.addColorStop(0.55, `hsla(${hue}, 100%, 56%, 0.42)`);
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    c.fillStyle = grad; c.beginPath(); c.arc(x, y, 13, 0, Math.PI * 2); c.fill();
+    c.restore();
+  }
+
+  let lastSentX = smoothX, lastSentY = smoothY, goalX = targetX, goalY = targetY, lastView = null, lastTs = performance.now(), nextFxTs = 0;
+
+  function frame(ts) {
+    const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+    lastTs = ts;
+
+    // Gentle passive pet need drift
+    if (!cfg.paused) {
+      pet.hunger = Math.max(10, pet.hunger - dt * 0.22);
+      pet.clean  = Math.max(10, pet.clean - dt * 0.14);
+      pet.energy = Math.max(10, pet.energy - dt * (act && act.kind === "sleep" ? -3.5 : 0.18));
+      pet.mood   = Math.max(15, pet.mood - dt * 0.12);
+      if (ts - lastStatsPush > 1500) { lastStatsPush = ts; pushStats(); }
+    }
+
+    // Update props first so targets stay accurate
+    updateYarn(dt);
+    updateFish(dt);
+    updateParticles(dt);
+
+    // Send exact target DIRECTLY to CatController so legs match true stride (ZERO foot drifting/sliding!)
+    if (!cfg.paused && !draggingCat && act) {
+      if (ts >= act.until) {
+        const finishedKind = act.kind;
+        // Clear all scene props immediately when the animation ends!
+        bowl = null;
+        fish = null;
+        pond = null;
+        tempYarnUntil = 0;
+        if (finishedKind === "sleep") {
+          pet.energy = Math.min(100, pet.energy + 40);
+          lastActKind = "sleep";
+          act = null;
+          if (cfg.freeMode) pickNextFreeActivity();
+        } else if (["feed", "bath", "fish", "fishing", "yarn", "pet"].includes(finishedKind)) {
+          // After finishing any care/play animation, curl up and sleep peacefully!
+          lastActKind = finishedKind;
+          const cx = lastView ? lastView.x : anchor.x;
+          const cy = lastView ? lastView.y : anchor.y;
+          act = { kind: "sleep", x: cx, y: cy, until: ts + 18000, arrived: true };
+          ctrl.trigger("sleep");
+        } else {
+          lastActKind = finishedKind;
+          act = null;
+          if (cfg.freeMode) pickNextFreeActivity();
+        }
+      } else if (act.kind === "fishing" && pond) {
+        if (pond.phase === "wait" && ts >= pond.biteAt) {
+          pond.phase = "bite";
+          pond.caughtAt = ts + 900;
+          showBubble("❗ 鱼上钩啦!", 1100);
+          ctrl.press("left", pond.x - 95 * baseScale(), pond.y - 10, ts);
+        } else if (pond.phase === "bite" && ts >= pond.caughtAt) {
+          pond.phase = "caught";
+          pond.fishJump = { start: ts, x0: pond.x - 8, y0: pond.y };
+          pond.biteAt = ts + 3800 + Math.random() * 2600;
+          fishCount++;
+          pet.mood = Math.min(100, pet.mood + 10);
+          pet.hunger = Math.min(100, pet.hunger + 8);
+          playMeow();
+          spawnParticles("spark", pond.x, pond.y - 10, 6);
+          spawnParticles("heart", lastView ? lastView.x : anchor.x, lastView ? lastView.y : anchor.y, 3);
+          showBubble(`🐟 钓到第 ${fishCount} 条鱼啦!`, 2400);
+        } else if (pond.phase === "caught" && pond.fishJump && ts - pond.fishJump.start > 920) {
+          // Run fishing EXACTLY ONCE — after catching & eating the fish, clear pond & sleep!
+          pond.fishJump = null;
+          pond = null;
+          lastActKind = "fishing";
+          const cx = lastView ? lastView.x : anchor.x;
+          const cy = lastView ? lastView.y : anchor.y;
+          act = { kind: "sleep", x: cx, y: cy, until: ts + 18000, arrived: true };
+          ctrl.trigger("sleep");
+        }
+      } else if (act.kind === "feed" && bowl) {
+        const d = lastView ? Math.hypot(lastView.x - bowl.x, lastView.y - bowl.y) : 999;
+        if (d < 82 * baseScale()) {
+          bowl.level = Math.max(0, (bowl.until - ts) / 9000);
+          pet.hunger = Math.min(100, pet.hunger + dt * 11);
+          pet.mood = Math.min(100, pet.mood + dt * 3);
+          if (ts > nextFxTs) {
+            nextFxTs = ts + 520;
+            spawnParticles("crumb", bowl.x, bowl.y - 6, 3);
+            playSound("nibble");
+          }
+        }
+      } else if (act.kind === "bath") {
+        pet.clean = Math.min(100, pet.clean + dt * 16);
+        pet.mood = Math.min(100, pet.mood + dt * 2.5);
+        if (ts > nextFxTs && lastView) {
+          nextFxTs = ts + 220;
+          spawnParticles("bubble", lastView.x, lastView.y - 12, 3);
+          spawnParticles("spark", lastView.x, lastView.y - 12, 1);
+          playSound("rub");
+        }
+      } else if (act.kind === "fish" && fish) {
+        const d = lastView ? Math.hypot(lastView.x - fish.x, lastView.y - fish.y) : 999;
+        if (d < 78 * baseScale() && ts > nextFxTs) {
+          nextFxTs = ts + 950;
+          ctrl.press(Math.random() < 0.5 ? "left" : "right", fish.x, fish.y, ts);
+          fish.vx = (Math.random() - 0.5) * 280;
+          fish.vy = (Math.random() - 0.5) * 200;
+          ctrl.pointerMove(fish.x, fish.y, ts);
+          pet.mood = Math.min(100, pet.mood + 6);
+          pet.hunger = Math.min(100, pet.hunger + 5);
+          spawnParticles("heart", fish.x, fish.y, 2);
+        } else if (Math.hypot(fish.x - lastSentX, fish.y - lastSentY) > 12) {
+          ctrl.pointerMove(fish.x, fish.y, ts);
+          lastSentX = fish.x; lastSentY = fish.y;
+        }
+      } else if (act.kind === "yarn" && yarnVisible()) {
+        const d = lastView ? Math.hypot(lastView.x - yarn.x, lastView.y - yarn.y) : 999;
+        if (d < 72 * baseScale() && ts > nextFxTs) {
+          nextFxTs = ts + 1100;
+          ctrl.press(Math.random() < 0.5 ? "left" : "right", yarn.x, yarn.y, ts);
+          swatYarn(lastView.x, lastView.y, 260 + Math.random() * 170);
+          pet.mood = Math.min(100, pet.mood + 4);
+        } else if (Math.hypot(yarn.x - lastSentX, yarn.y - lastSentY) > 14) {
+          ctrl.pointerMove(yarn.x, yarn.y, ts);
+          lastSentX = yarn.x; lastSentY = yarn.y;
+        }
+      } else if (act.kind === "wander") {
+        // When the cat reaches its destination, stop & sit naturally like a real cat!
+        const d = lastView ? Math.hypot(lastView.x - act.x, lastView.y - act.y) : 999;
+        if (d < 46 * baseScale()) {
+          act = null;
+          if (cfg.freeMode) startActivity("sit", 5000 + Math.random() * 9000);
+        }
+      }
+    } else if (!cfg.paused && !draggingCat && cfg.freeMode) {
+      pickNextFreeActivity();
+    } else if (!cfg.paused && !draggingCat && !cfg.freeMode) {
+      // Normal cursor-following mode
+      if (isDragging) {
+        smoothX = targetX; smoothY = targetY;
+      } else {
+        const speedFactor = 0.08 + (cfg.followSpeed / 100) * 0.85;
+        const alpha = cfg.gentleFollow ? 1 - Math.exp(-speedFactor * 14 * dt) : 1 - Math.exp(-speedFactor * 36 * dt);
+        smoothX += (targetX - smoothX) * alpha;
+        smoothY += (targetY - smoothY) * alpha;
+      }
+      if (isDragging || Math.hypot(smoothX - lastSentX, smoothY - lastSentY) > 0.25) {
+        ctrl.pointerMove(smoothX, smoothY, ts);
+        lastSentX = smoothX; lastSentY = smoothY;
+      }
+    }
+
+    if (!cfg.paused || !lastView) {
+      // Smooth dangling physics when carried by the white glove!
+      if (draggingCat) {
+        dragSwing += (dragVelX * 0.045 - dragSwing) * Math.min(1, dt * 14);
+        dragVelX *= Math.exp(-8 * dt);
+        const sc = baseScale();
+        const scruffPose = CatClips.clips.sit.pose((ts / 1800) % 1);
+        scruffPose.root = Object.assign({}, scruffPose.root, {
+          yaw: -14 * Math.PI / 180,
+          roll: Math.max(-0.42, Math.min(0.42, -dragSwing * 0.55)),
+          pitch: -0.14,
+          squash: 0.88, // stretched slightly downward from scruff hold!
+        });
+        scruffPose.earL = { pitch: -0.35, splay: 0.35 };
+        scruffPose.earR = { pitch: -0.35, splay: 0.35 };
+        scruffPose.legFL = { x: 8, y: -14, z: 12, curl: 0.8 };
+        scruffPose.legFR = { x: -8, y: -14, z: 12, curl: 0.8 };
+        scruffPose.legBL = { x: 9, y: -16, z: -12, curl: 0.85 };
+        scruffPose.legBR = { x: -9, y: -16, z: -12, curl: 0.85 };
+        scruffPose.tail = Object.assign({}, scruffPose.tail, { lift: -0.35, curlUp: -0.15, wave: 0.25 });
+        lastView = { pose: scruffPose, x: anchor.x, y: anchor.y + 42 * sc, scale: sc, state: "scruff" };
+      } else {
+        lastCtrlView = ctrl.update(dt, ts);
+        lastView = {
+          pose: lastCtrlView.pose,
+          x: lastCtrlView.x + catOffset.x,
+          y: lastCtrlView.y + catOffset.y,
+          scale: lastCtrlView.scale,
+          grip: lastCtrlView.grip,
+          state: lastCtrlView.state,
+        };
+        // Eating animation: cat faces & bobs its mouth right down into the food bowl!
+        if (act && act.kind === "feed" && bowl && lastView && lastView.pose) {
+          const t = ts / 1000;
+          const p = lastView.pose;
+          p.root = Object.assign({}, p.root, { yaw: 78 * Math.PI / 180 });
+          p.head = Object.assign({}, p.head, {
+            yaw: 0,
+            pitch: 0.42 + Math.sin(t * 11) * 0.14,
+            y: 34 + Math.sin(t * 11) * 4,
+            z: 28,
+          });
+          p.chest = Object.assign({}, p.chest, { y: 21, z: 15 });
+          p.mouth = Object.assign({}, p.mouth, { open: 0.25 + Math.abs(Math.sin(t * 11)) * 0.55 });
+        }
+        // Bath animation: cute gentle wiggling while being scrubbed!
+        if (act && act.kind === "bath" && lastView && lastView.pose) {
+          const t = ts / 1000;
+          lastView.pose.root = Object.assign({}, lastView.pose.root, {
+            roll: Math.sin(t * 8) * 0.09,
+            yaw: -18 * Math.PI / 180,
+          });
+          lastView.pose.eyes = Object.assign({}, lastView.pose.eyes, { happy: 0.85, open: 0.2 });
+        }
+      }
+      if (isDragging && cfg.pawControl && !cfg.freeMode && (!lastView.grip || !lastView.grip.on)) {
+        ctrl.grab({ height: 26, dy: 0 });
+      }
+      if (ts - lastPosPush > 120) {
+        lastPosPush = ts;
+        pushCatPos();
+      }
+    }
+
+    bCtx.clearRect(0, 0, W, H);
+    drawFish(bCtx);
+    drawYarn(bCtx);
+    if (lastView && lastView.pose) {
+      drawPondAndRod(bCtx, lastView.x, lastView.y, ts);
+      drawBathBack(bCtx, lastView.x, lastView.y);
+      CatRig.draw(bCtx, lastView.pose, {
+        x: lastView.x,
+        y: lastView.y,
+        scale: lastView.scale || baseScale(),
+        coat: cfg.coat,
+        shadow: !draggingCat,
+        outline: true,
+        fx: true,
+        debug: !!cfg.showBones,
+      });
+      drawBathFront(bCtx, lastView.x, lastView.y, ts);
+      drawBowl(bCtx);
+      if (draggingCat) {
+        drawWhiteGlove(bCtx, anchor.x, anchor.y);
+      } else {
+        drawBubble(bCtx, lastView.x, lastView.y);
+      }
+    }
+    drawParticles(bCtx);
+    drawLaser(bCtx, targetX, targetY);
+
+    // Dirty-rect blit: only copy the active region when dragging/idle (up to 30x faster on CPU!)
+    if (draggingCat && lastView) {
+      const rx = Math.max(0, Math.floor(lastView.x - 160));
+      const ry = Math.max(0, Math.floor(lastView.y - 200));
+      const rw = Math.min(W - rx, 320);
+      const rh = Math.min(H - ry, 300);
+      if (prevDragRect) {
+        ctx.clearRect(prevDragRect.x, prevDragRect.y, prevDragRect.w, prevDragRect.h);
+      } else {
+        ctx.clearRect(0, 0, W, H);
+      }
+      ctx.drawImage(buf, rx * dpr, ry * dpr, rw * dpr, rh * dpr, rx, ry, rw, rh);
+      prevDragRect = { x: rx, y: ry, w: rw, h: rh };
+    } else {
+      prevDragRect = null;
+      ctx.globalCompositeOperation = "copy";
+      ctx.drawImage(buf, 0, 0);
+      ctx.globalCompositeOperation = "source-over";
+    }
+    requestAnimationFrame(frame);
+  }
+
+  let prevDragRect = null;
+
+  resize();
+  CatRig.coat = cfg.coat;
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
